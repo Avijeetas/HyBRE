@@ -1,0 +1,35 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv*/
+.ipynb_checkpoints/
+
+# Secrets
+.env
+.env.*
+!.env.example
+
+# Data, caches and outputs (not redistributed)
+Data/
+data/
+work/
+PMIDs/
+cache_files/
+results/
+outputs_benchmark/
+runs/
+mesh_cache.json
+abstracts_cache.json
+*.parquet
+*.csv
+*.pkl
+*.pt
+*.tmp
+*.log
+
+# Editors
+.vscode/
+.idea/
+.cursor/

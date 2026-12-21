@@ -1,0 +1,11 @@
+numpy
+pandas>=2.0
+pyarrow>=14
+tqdm
+requests
+biopython>=1.83
+torch>=2.1
+transformers>=4.44
+sentence-transformers>=2.7
+spacy>=3.7
+# then: python -m spacy download en_core_web_sm
