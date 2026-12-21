@@ -9,7 +9,7 @@ which is kept deliberately.
 
 STANDARD_HEADER = (
     "You are a knowledgeable biomedical researcher. Answer the following question with "
-    "Yproviding a concise, evidence-based explanation. Do not give medical advice or "
+    "YES or NO, providing a concise, evidence-based explanation. Do not give medical advice or "
     "recommendations.\n\n"
 )
 
