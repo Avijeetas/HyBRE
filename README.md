@@ -1,5 +1,7 @@
 # HyBRE: A Hybrid Ranking Retrieval Framework for Biomedical Document-Level Relation Extraction
 
+> HyBRE was presented as a poster at the AMIA Annual Symposium.
+
 This is the code for HyBRE. For each chemical–disease pair in a CDR abstract, HyBRE asks an
 LLM *"Does chemical X induce disease Y?"* and grounds the answer in evidence retrieved
 from PubMed:
@@ -127,4 +129,5 @@ MIT, see [LICENSE](LICENSE).
 
 ## Citation
 
-Citation details will be added once the paper is published.
+HyBRE was presented as a poster at the AMIA Annual Symposium. Full citation details will be
+added here.
