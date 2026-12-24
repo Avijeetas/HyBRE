@@ -1,8 +1,11 @@
 """
 Run the LLM on one or more experiment configurations and save its answers.
 
-Requires a running Ollama server (https://ollama.com) with the model pulled:
-    ollama pull llama3.1:latest
+Default backend: Hugging Face Transformers with Llama-3.1-8B-Instruct, greedy
+decoding (temperature 0), no fine-tuning. The model is gated: accept its license
+on huggingface.co and set HF_TOKEN.
+
+Alternative backend: an Ollama server (--backend ollama, e.g. llama3.1:latest).
 
 Each configuration writes <output-dir>/<config>.jsonl with one record per pair:
     {"original_index", "config", "model", "label", "answer", "response"}
@@ -34,6 +37,8 @@ CONFIGS = {
 }
 
 SEED = 42
+HF_MODEL = "meta-llama/Llama-3.1-8B-Instruct"
+OLLAMA_MODEL = "llama3.1:latest"
 
 
 def parse_answer(text: str) -> int:
@@ -70,6 +75,38 @@ def parse_answer(text: str) -> int:
     if label == 0 and "YES" in text:
         label = 1
     return label
+
+
+class HFGenerator:
+    """Greedy (temperature 0) chat generation with Hugging Face Transformers."""
+
+    def __init__(self, model_name, max_new_tokens=512, load_in_4bit=False):
+        import torch
+        from transformers import AutoModelForCausalLM, AutoTokenizer
+        torch.manual_seed(SEED)
+        self.torch = torch
+        self.tok = AutoTokenizer.from_pretrained(model_name, token=os.getenv("HF_TOKEN"))
+        self.tok.padding_side = "left"
+        if self.tok.pad_token is None:
+            self.tok.pad_token = self.tok.eos_token
+        kwargs = {"torch_dtype": "auto"}
+        if load_in_4bit:  # for GPUs with less memory than the bf16 weights need
+            from transformers import BitsAndBytesConfig
+            kwargs = {"quantization_config": BitsAndBytesConfig(
+                load_in_4bit=True, bnb_4bit_quant_type="nf4", bnb_4bit_compute_dtype=torch.float16)}
+        self.model = AutoModelForCausalLM.from_pretrained(
+            model_name, token=os.getenv("HF_TOKEN"), device_map="auto", **kwargs)
+        self.model.eval()
+        self.max_new_tokens = max_new_tokens
+
+    def __call__(self, prompts):
+        texts = [self.tok.apply_chat_template([{"role": "user", "content": p}], tokenize=False,
+                                              add_generation_prompt=True) for p in prompts]
+        enc = self.tok(texts, return_tensors="pt", padding=True, add_special_tokens=False).to(self.model.device)
+        with self.torch.no_grad():
+            out = self.model.generate(**enc, max_new_tokens=self.max_new_tokens, do_sample=False,
+                                      pad_token_id=self.tok.pad_token_id)
+        return [self.tok.decode(o[enc["input_ids"].shape[1]:], skip_special_tokens=True).strip() for o in out]
 
 
 def ask(prompt, model, host, num_ctx=None):
@@ -114,7 +151,10 @@ def run_config(df, name, args):
     with open(out_path, "a", encoding="utf-8") as f, ThreadPoolExecutor(args.parallel) as pool:
         for start in tqdm(range(0, len(jobs), args.parallel), desc=name):
             batch = jobs[start:start + args.parallel]
-            responses = list(pool.map(lambda j: ask(j[1], args.model, args.host, args.num_ctx), batch))
+            if args.backend == "hf":
+                responses = args.generator([j[1] for j in batch])
+            else:
+                responses = list(pool.map(lambda j: ask(j[1], args.model, args.host, args.num_ctx), batch))
             for (i, _), resp in zip(batch, responses):
                 if resp is None:
                     continue
@@ -133,15 +173,23 @@ def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--input", required=True, help="parquet produced by rank.py")
     p.add_argument("--configs", nargs="+", default=list(CONFIGS), choices=list(CONFIGS))
-    p.add_argument("--model", default="llama3.1:latest", help="Ollama model tag")
-    p.add_argument("--host", default=os.getenv("OLLAMA_HOST", "http://localhost:11434"))
+    p.add_argument("--backend", choices=["hf", "ollama"], default="hf",
+                   help="hf: Hugging Face Transformers (default); ollama: an Ollama server")
+    p.add_argument("--model", default=None,
+                   help=f"model id (default: {HF_MODEL} for hf, {OLLAMA_MODEL} for ollama)")
+    p.add_argument("--max-new-tokens", type=int, default=512, help="hf backend only")
+    p.add_argument("--load-in-4bit", action="store_true",
+                   help="hf backend only: 4-bit NF4 weights (needs bitsandbytes and a CUDA GPU)")
+    p.add_argument("--host", default=os.getenv("OLLAMA_HOST", "http://localhost:11434"), help="ollama backend only")
     p.add_argument("--output-dir", default="runs")
-    p.add_argument("--parallel", type=int, default=8, help="concurrent requests to Ollama")
-    p.add_argument("--num-ctx", type=int, default=None,
-                   help="context window passed to Ollama (default: Ollama's own default, as in the paper's runs)")
+    p.add_argument("--parallel", type=int, default=8,
+                   help="batch size (hf) or concurrent requests (ollama)")
+    p.add_argument("--num-ctx", type=int, default=None, help="ollama backend only: context window")
     p.add_argument("--limit", type=int, default=None, help="only run the first N prompts (smoke test)")
     args = p.parse_args()
 
+    args.model = args.model or (HF_MODEL if args.backend == "hf" else OLLAMA_MODEL)
+    args.generator = HFGenerator(args.model, args.max_new_tokens, args.load_in_4bit) if args.backend == "hf" else None
     os.makedirs(args.output_dir, exist_ok=True)
     df = pd.read_parquet(args.input)
     for name in args.configs:

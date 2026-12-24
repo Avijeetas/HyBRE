@@ -6,6 +6,14 @@ Labels come from the ranked parquet and are matched to responses by
 `original_index`. Pairs without a response (no retrieved chunks, or a failed
 LLM call) are excluded and counted under `missing`.
 
+--legacy-positional reproduces the scoring used for the results reported in the
+HyBRE poster/abstract. That scoring had a label-alignment error: the k-th
+response in the file was compared with the label of the k-th pair of the
+dataset, regardless of which pair it answered. Because pairs without retrieved
+chunks are skipped, every response after the first skipped pair is scored
+against another pair's label. Use it only to reproduce the reported numbers;
+the default (index-aligned) scoring is the correct one.
+
 Example:
   python evaluate.py --input work/cdr_test_ranked.parquet --runs-dir runs --output results.csv
 """
@@ -41,24 +49,33 @@ def main():
     ap.add_argument("--input", required=True, help="parquet produced by rank.py (provides labels)")
     ap.add_argument("--runs-dir", default="runs")
     ap.add_argument("--output", default=None, help="optional CSV path")
+    ap.add_argument("--legacy-positional", action="store_true",
+                    help="reproduce the reported (label-misaligned) scoring; see module docstring")
     args = ap.parse_args()
 
     labels = pd.read_parquet(args.input, columns=["label"])["label"].astype(int).tolist()
 
     rows = []
     for path in sorted(glob.glob(os.path.join(args.runs_dir, "*.jsonl"))):
-        preds = {}
         with open(path, encoding="utf-8") as f:
-            for line in f:
-                if line.strip():
-                    r = json.loads(line)
-                    preds[r["original_index"]] = int(r["answer"])
-        idx = sorted(preds)
-        res = scores([labels[i] for i in idx], [preds[i] for i in idx])
-        res = {"config": os.path.basename(path)[:-len(".jsonl")], **res, "missing": len(labels) - len(idx)}
+            records = [json.loads(line) for line in f if line.strip()]
+        if args.legacy_positional:
+            # k-th response in file order vs label of the k-th dataset row (reported results)
+            y_pred = [int(r["answer"]) for r in records]
+            y_true = labels[:len(y_pred)]
+        else:
+            preds = {r["original_index"]: int(r["answer"]) for r in records}
+            y_true = [labels[i] for i in sorted(preds)]
+            y_pred = [preds[i] for i in sorted(preds)]
+        res = scores(y_true, y_pred)
+        res = {"config": os.path.basename(path)[:-len(".jsonl")], **res,
+               "missing": len(labels) - len(y_pred)}
         rows.append(res)
 
     out = pd.DataFrame(rows)
+    if args.legacy_positional:
+        print("WARNING: --legacy-positional compares responses with misaligned labels; "
+              "these are the reported numbers, not correct scores.\n")
     if out.empty:
         print(f"No .jsonl files in {args.runs_dir}")
         return

@@ -57,7 +57,7 @@ def _get_reranker(model_name, device):
     return _rerankers[key]
 
 
-def chunk_text(text: str, chunk_size: int = 300, chunk_overlap: int = 100) -> List[str]:
+def chunk_text(text: str, chunk_size: int = 300, chunk_overlap: int = 50) -> List[str]:
     """Sliding windows of `chunk_size` whitespace tokens, stride chunk_size - chunk_overlap."""
     words = text.split()
     chunks, start = [], 0
@@ -106,11 +106,12 @@ def sigmoid(x: float, a: float = 1.5, t: float = 2) -> float:
     return 1 / (1 + math.exp(-a * (x - t)))
 
 
-def cooccurrence_score(chunk: str, e1_aliases: List[str], e2_aliases: List[str]) -> float:
+def cooccurrence_score(chunk: str, e1_aliases: List[str], e2_aliases: List[str],
+                       a: float = 1.5, t: float = 2) -> float:
     c = chunk.lower()
-    e1_count = sum(c.count(a.lower()) for a in e1_aliases)
-    e2_count = sum(c.count(a.lower()) for a in e2_aliases)
-    return sigmoid(e1_count) * sigmoid(e2_count)
+    e1_count = sum(c.count(x.lower()) for x in e1_aliases)
+    e2_count = sum(c.count(x.lower()) for x in e2_aliases)
+    return sigmoid(e1_count, a, t) * sigmoid(e2_count, a, t)
 
 
 def retrieve_top_k(
@@ -121,12 +122,14 @@ def retrieve_top_k(
     model_name: str = DEFAULT_ENCODER,
     device: str = None,
     chunk_size: int = 300,
-    chunk_overlap: int = 100,
+    chunk_overlap: int = 50,
     max_length: int = 512,
     k: int = 10,
     alpha: float = 0.6,
     beta: float = 0.3,
     gamma: float = 0.1,
+    sigmoid_a: float = 1.5,
+    sigmoid_t: float = 2,
 ) -> Dict[str, List[dict]]:
     """
     Chunk `texts`, score every chunk against `query` and the entity pair (e1, e2),
@@ -160,7 +163,7 @@ def retrieve_top_k(
 
     e1_aliases, e2_aliases = _split_aliases(e1), _split_aliases(e2)
     scores_struct = np.array([1 / (1 + dep_distance(c, e1_aliases, e2_aliases)) for c in all_chunks])
-    scores_cooc = np.array([cooccurrence_score(c, e1_aliases, e2_aliases) for c in all_chunks])
+    scores_cooc = np.array([cooccurrence_score(c, e1_aliases, e2_aliases, sigmoid_a, sigmoid_t) for c in all_chunks])
 
     scores_sem = scores_sem / (norm(scores_sem) + 1e-12)
     scores_struct = scores_struct / (norm(scores_struct) + 1e-12)

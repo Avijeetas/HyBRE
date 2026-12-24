@@ -3,7 +3,7 @@ Retrieve PubMed evidence, rank chunks and rerank them for every candidate pair.
 
 Input : CSV from extract_triples.py (or a parquet that already has documents_text)
 Output: parquet with, per pair,
-          generic_question        "Does chemical <c> induce disease <d>?"
+          generic_question        "Does chemical <c> directly induce disease <d>?"
           pmids, documents_text   retrieved PubMed abstracts
           top_10_chunks_hybrid    hybrid ranking (alpha, beta, gamma = 0.6, 0.3, 0.1)
           top_10_chunks_sem_only  semantic-only ranking
@@ -28,6 +28,9 @@ logging.basicConfig(filename="hybre.log", level=logging.INFO,
 
 OUT_COLS = ["top_10_chunks_hybrid", "top_10_chunks_sem_only", "top_3_chunks_reranked"]
 
+# Query formulation (paper, Problem Formulation)
+DEFAULT_QUERY = "Does chemical {chemical} directly induce disease {disease}?"
+
 
 def load(path):
     if path.endswith(".parquet"):
@@ -49,9 +52,17 @@ def main():
     p.add_argument("--output", required=True)
     p.add_argument("--device", default=None, help="cuda or cpu (default: cuda if available)")
     p.add_argument("--chunk-size", type=int, default=300)
-    p.add_argument("--chunk-overlap", type=int, default=100)
+    p.add_argument("--chunk-overlap", type=int, default=50,
+                   help="tokens shared by consecutive chunks (stride = chunk size - overlap = 250)")
     p.add_argument("--k", type=int, default=10)
     p.add_argument("--rerank-top-k", type=int, default=3)
+    p.add_argument("--alpha", type=float, default=0.6, help="weight of the semantic signal")
+    p.add_argument("--beta", type=float, default=0.3, help="weight of the structural signal")
+    p.add_argument("--gamma", type=float, default=0.1, help="weight of the co-occurrence signal")
+    p.add_argument("--sigmoid-a", type=float, default=1.5, help="steepness a of the co-occurrence sigmoid")
+    p.add_argument("--sigmoid-t", type=float, default=2.0, help="midpoint t of the co-occurrence sigmoid")
+    p.add_argument("--query-template", default=DEFAULT_QUERY,
+                   help="question template with {chemical} and {disease} (first alias of each)")
     p.add_argument("--save-every", type=int, default=50)
     args = p.parse_args()
 
@@ -62,8 +73,8 @@ def main():
         df = load(args.input).reset_index(drop=True)
         df["chemical_dedup"] = df["chemical"].astype(str).str.split("|").str[0]
         df["disease_dedup"] = df["disease"].astype(str).str.split("|").str[0]
-        df["generic_question"] = ("Does chemical " + df["chemical_dedup"]
-                                  + " induce disease " + df["disease_dedup"] + "?")
+        df["generic_question"] = [args.query_template.format(chemical=c, disease=d)
+                                  for c, d in zip(df["chemical_dedup"], df["disease_dedup"])]
         for col in ["pmids", "documents_text"] + OUT_COLS:
             if col not in df.columns:
                 df[col] = None
@@ -83,7 +94,9 @@ def main():
 
         if docs:
             res = hr.retrieve_top_k(docs, query=q, e1=chem, e2=dis, device=args.device, k=args.k,
-                                    chunk_size=args.chunk_size, chunk_overlap=args.chunk_overlap)
+                                    chunk_size=args.chunk_size, chunk_overlap=args.chunk_overlap,
+                                    alpha=args.alpha, beta=args.beta, gamma=args.gamma,
+                                    sigmoid_a=args.sigmoid_a, sigmoid_t=args.sigmoid_t)
             hybrid = res["hybrid_chunks"]
             df.at[i, "top_10_chunks_hybrid"] = hybrid or None
             df.at[i, "top_10_chunks_sem_only"] = res["semantic_only_chunks"] or None

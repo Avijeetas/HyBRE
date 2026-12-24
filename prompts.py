@@ -1,58 +1,49 @@
 """
-Prompt templates used for the paper's experiments (standard and chain-of-thought).
+Standard and chain-of-thought (CoT) prompt templates (paper, Figure 2).
 
-Both templates are reproduced verbatim, character for character, from the prompts
-recorded in the experiment logs, so that re-running them sends the LLM exactly the
-same input. This includes a typo in the standard template ("with Yproviding"),
-which is kept deliberately.
+Both prompts contain the role, the question, the query document (title and
+abstract), the top-ranked supporting chunks and the answer format. The CoT prompt
+adds step-by-step reasoning instructions.
 """
 
-STANDARD_HEADER = (
-    "You are a knowledgeable biomedical researcher. Answer the following question with "
-    "YES or NO, providing a concise, evidence-based explanation. Do not give medical advice or "
-    "recommendations.\n\n"
-)
+ROLE = ("You are a knowledgeable biomedical researcher. "
+        "Answer YES or NO with a concise, evidence-based explanation.")
 
-COT_HEADER = (
-    "You are a knowledgeable biomedical researcher. Answer the following question with "
-    "YES or NO, providing a concise, evidence-based explanation. Do not give medical advice "
-    "or recommendations.\n\n"
+ANSWER_FORMAT = "Final Answer: YES or NO, followed by a concise explanation."
+
+COT_INSTRUCTIONS = (
+    "1. Carefully analyze the Query Document and Supporting Documents step by step.\n"
+    "2. Conclude with a YES or NO answer, followed by a brief justification."
 )
 
 
 def format_chunks(chunks) -> str:
-    """'Chunk 1:\\n<text>\\n\\nChunk 2:\\n<text>\\n\\n...'"""
-    out = ""
+    """'Chunk 1: <text>\\nChunk 2: <text>\\n...'"""
+    lines = []
     for i, c in enumerate(chunks, start=1):
         text = c.get("text", "") if isinstance(c, dict) else str(c)
-        out += f"Chunk {i}:\n{text}\n\n"
-    return out
+        lines.append(f"Chunk {i}: {text}")
+    return "\n".join(lines)
+
+
+def _sections(question: str, query_doc: str, chunks: str) -> str:
+    return (
+        f"**Role:**\n{ROLE}\n\n"
+        f"**Question:**\n{question}\n\n"
+        f"**Query Document:**\n{query_doc}\n\n"
+        f"**Supporting Documents:**\n{chunks}\n\n"
+    )
 
 
 def standard_prompt(question: str, query_doc: str, chunks: str) -> str:
-    return (
-        STANDARD_HEADER
-        + f"**Based on the evidence provided, {question.lower()}\n\n"
-        + f"**Query Document:**\n{query_doc}\n\n"
-        + f"**Supporting Documents:**\n{chunks}\n"
-        + "**Answer Format:**\n"
-        + "Final Answer : YES or NO, followed by concise explanation citing evidence\n\n"
-    )
+    return _sections(question, query_doc, chunks) + f"**Answer Format:**\n{ANSWER_FORMAT}\n"
 
 
 def cot_prompt(question: str, query_doc: str, chunks: str) -> str:
     return (
-        COT_HEADER
-        + f"**Question:**\n{question}\n\n"
-        + f"**Query Document:**\n{query_doc}\n"
-        + f"\n**Supporting Documents:**\n{chunks}\n"
-        + "\n**Instructions:**\n"
-        + "1. Carefully analyze the Query Document and the Supporting Documents step by step.\n"
-        + "2. Conclude with a YES or NO answer, followed by a brief justification.\n\n"
-        + "**Answer Format:**\n"
-        + "Step-by-step reasoning:\n"
-        + "...\n"
-        + "Final Answer :[YES/NO] [Brief justification]\n\n"
+        _sections(question, query_doc, chunks)
+        + f"**Instructions:**\n{COT_INSTRUCTIONS}\n\n"
+        + f"**Answer Format:**\n{ANSWER_FORMAT}\n"
     )
 
 
